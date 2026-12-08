@@ -49,6 +49,7 @@ exclude = [
     "SPECIFICATION.md",
     "manage.py",
     "runtests.py",
+    "test_project",
 ]
 
 [tool.black]
