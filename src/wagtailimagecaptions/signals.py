@@ -1,14 +1,38 @@
+import html
 import re
 
 from django.db.models.signals import pre_save
 from django.dispatch import receiver
-from django.utils.html import linebreaks
+from django.utils.html import linebreaks, strip_tags
 from django.utils.text import Truncator
 from wagtail.images import get_image_model_string
 
 from .services import parse_iptc
 
 IMAGE_MODEL = get_image_model_string()
+
+
+def caption_to_richtext(caption: str) -> str:
+    """
+    Converts an IPTC caption into safe RichTextField HTML.
+
+    IPTC captions come from the image file and are untrusted, so all markup is
+    removed and the text is escaped. Paragraph and line breaks from captions that
+    contain HTML are kept as newlines, then rebuilt as <p> and <br /> tags.
+    """
+    # Keep the structure of HTML captions as newlines before removing the tags.
+    text = re.sub(r"<br\s*/?>", "\n", caption, flags=re.IGNORECASE)
+    text = re.sub(r"</(p|div)\s*>", "\n\n", text, flags=re.IGNORECASE)
+    text = strip_tags(text)
+
+    # strip_tags leaves entities like &amp; encoded, so decode them before escaping once.
+    text = html.unescape(text).strip()
+
+    if not text:
+        return ""
+
+    # Escapes the text and wraps it in <p> tags. Wagtail expects <br /> rather than <br>.
+    return linebreaks(text, autoescape=True).replace("<br>", "<br />")
 
 
 @receiver(pre_save, sender=IMAGE_MODEL)
@@ -40,16 +64,7 @@ def parse_image_meta(sender, **kwargs):
         instance.credit = trimmed_credit
 
     if caption := meta_dict.get("caption", ""):
-        # Wrap plain-text in <p> tags for RichTextField values.
-        starts_with_tag = bool(re.search("^<[p|div].*?>", caption))
-
-        if starts_with_tag:
-            instance.caption = caption.strip()
-        else:
-            instance.caption = linebreaks(caption.strip())
-
-        # Wagtail complains about <br> tags in <p> tags.
-        instance.caption = re.sub(r"<br\s*>", "<br />", instance.caption, flags=re.IGNORECASE)
+        instance.caption = caption_to_richtext(caption)
 
     if byline := meta_dict.get("byline", ""):
         trimmed_byline = Truncator(byline.strip()).chars(255)
